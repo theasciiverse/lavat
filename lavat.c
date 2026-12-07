@@ -2,7 +2,12 @@
 #define TB_LIB_OPTS
 #define TB_OPT_TRUECOLOR
 
+#ifdef _WIN32
+#include "termbox_win.h"
+#else
 #include "termbox.h"
+#endif
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +33,7 @@ int baseColor[3];
 int baseColor2[3];
 short gradient1=0;
 short gradient2=0;
+static uintattr_t gradientBg = TB_TRUECOLOR_DEFAULT;
 
 static char *custom = NULL;
 static char *custom2 = NULL;
@@ -54,6 +60,8 @@ static int speed;
 static Ball balls[MAX_NBALLS] = {0};
 static struct tb_event event = {0};
 static short colors[]={TB_WHITE, TB_RED, TB_YELLOW, TB_BLUE, TB_GREEN, TB_MAGENTA, TB_CYAN, TB_BLACK };
+
+static volatile sig_atomic_t quit_signal = 0;
 
 void init_params();
 void event_handler();
@@ -102,6 +110,43 @@ int set_color(short *var, int *baseColor, char *optarg, short useGradient) {
   }
 }
 
+static void on_quit_signal(int sig) { quit_signal = sig; }
+
+#ifdef _WIN32
+static BOOL WINAPI on_console_ctrl(DWORD type) {
+  (void)type;
+  quit_signal = SIGTERM;
+  return TRUE;
+}
+#endif
+
+// SIGTERM, SIGHUP and an outside SIGINT end the program the way q does, with
+// the terminal put back, and then exit with the signal's status.
+static void catch_quit_signals(void) {
+#ifdef _WIN32
+  signal(SIGTERM, on_quit_signal);
+  SetConsoleCtrlHandler(on_console_ctrl, TRUE);
+#else
+  struct sigaction sa = {0};
+  sa.sa_handler = on_quit_signal;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGTERM, &sa, NULL);
+  sigaction(SIGHUP, &sa, NULL);
+  sigaction(SIGINT, &sa, NULL);
+  sigaction(SIGQUIT, &sa, NULL);
+#endif
+}
+
+static void quit_on_signal(void) {
+  int sig = quit_signal;
+  tb_shutdown();
+#ifndef _WIN32
+  signal(sig, SIG_DFL);
+  raise(sig);
+#endif
+  exit(128 + sig);
+}
+
 int main(int argc, char *argv[]) {
 
   if (!parse_options(argc, argv))
@@ -112,10 +157,17 @@ int main(int argc, char *argv[]) {
 
   srand((unsigned)time(&t));
 
-  tb_init();
+  if (tb_init() != TB_OK) {
+    fprintf(stderr, "lavat: cannot open the terminal\n");
+    return 1;
+  }
+  catch_quit_signals();
 
   tb_hide_cursor();
 
+  // -s gives the speed (10 fastest); the frame delay grows with 11 - speed.
+  // Done once here: init_params runs again on every resize.
+  speedMult = 11 - speedMult;
   init_params();
 
 
@@ -246,10 +298,10 @@ int main(int argc, char *argv[]) {
               if (sum[1] > sumConst) {
                 tb_printf(i, j, get_color( sum[0]), get_color(sum[1]), "▀");
               } else {
-                tb_printf(i, j, get_color( sum[0]), TB_TRUECOLOR_DEFAULT, "▀");
+                tb_printf(i, j, get_color( sum[0]), gradientBg, "▀");
               }
             } else if (sum[1] > sumConst) {
-              tb_printf(i, j,get_color( sum[1]),TB_TRUECOLOR_DEFAULT, "▄");
+              tb_printf(i, j,get_color( sum[1]), gradientBg, "▄");
             }
 
           }else{
@@ -295,7 +347,13 @@ int main(int argc, char *argv[]) {
     usleep(speed);
     tb_clear();
 
+    if (quit_signal)
+      quit_on_signal();
+
     tb_peek_event(&event, 10);
+
+    if (quit_signal)
+      quit_on_signal();
 
     event_handler();
   }
@@ -396,11 +454,48 @@ void event_handler() {
   }
 }
 
+static int has_truecolor_terminal(void) {
+  const char *ct = getenv("COLORTERM");
+  const char *term = getenv("TERM");
+  if (ct && (strstr(ct, "truecolor") || strstr(ct, "24bit")))
+    return 1;
+  if (term && strstr(term, "direct"))
+    return 1;
+#ifdef _WIN32
+  if (getenv("WT_SESSION"))  // Windows Terminal
+    return 1;
+#endif
+  return 0;
+}
+
+// nearest xterm colour: the 6x6x6 cube or the 24 greys
+static uintattr_t rgb_to_256(uintattr_t rgb) {
+  static const int level[6] = {0, 95, 135, 175, 215, 255};
+  int c[3] = {(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff};
+  int idx[3], best;
+  long bestDist = 0, d;
+  for (int k = 0; k < 3; k++) {
+    idx[k] = c[k] < 48 ? 0 : c[k] < 115 ? 1 : (c[k] - 35) / 40;
+    bestDist += (long)(c[k] - level[idx[k]]) * (c[k] - level[idx[k]]);
+  }
+  best = 16 + 36 * idx[0] + 6 * idx[1] + idx[2];
+  for (int g = 0; g < 24; g++) {
+    int v = 8 + 10 * g;
+    d = 0;
+    for (int k = 0; k < 3; k++)
+      d += (long)(c[k] - v) * (c[k] - v);
+    if (d < bestDist) {
+      bestDist = d;
+      best = 232 + g;
+    }
+  }
+  return (uintattr_t)best;
+}
+
 void init_params() {
 
   maxX = tb_width();
   maxY = tb_height() * 2;
-  speedMult = 11 - speedMult;
   speed = (((1 / (float)(maxX + maxY)) * 1000000) + 10000) * speedMult;
   radius = (radiusIn * radiusIn + (float)(maxX * maxY)) / 15000;
 
@@ -418,19 +513,29 @@ void init_params() {
     custom2 = custom + 1;
   }
 
+  // a window narrower than the margins gave rand() % 0
+  int spanX = maxX - 2 * margin > 0 ? maxX - 2 * margin : 1;
+  int spanY = maxY - 2 * margin > 0 ? maxY - 2 * margin : 1;
   for (int i = 0; i < MAX_NBALLS; i++) {
-    balls[i].x = (float)(rand() % (maxX - 2 * margin) + margin);
-    balls[i].y = (float)(rand() % (maxY - 2 * margin) + margin);
+    balls[i].x = (float)(rand() % spanX + margin);
+    balls[i].y = (float)(rand() % spanY + margin);
     balls[i].vx = (rand() % 2 == 0) ? -1.0f : 1.0f;
     balls[i].vy = (rand() % 2 == 0) ? -1.0f : 1.0f;
     balls[i].heat = (float)(rand() % 101) / 100.0f;
     balls[i].restTicks = rand() % 30;
   }
   if(gradient1){
-    tb_set_output_mode(TB_OUTPUT_TRUECOLOR);
-    tb_set_clear_attrs(TB_TRUECOLOR_DEFAULT, TB_TRUECOLOR_DEFAULT);
+    // 24-bit colour where the terminal says it has it, otherwise the
+    // nearest of the 256 colours, so -g works in every terminal
+    int truecolor = has_truecolor_terminal();
+    gradientBg = truecolor ? TB_TRUECOLOR_DEFAULT : TB_DEFAULT;
+    tb_set_output_mode(truecolor ? TB_OUTPUT_TRUECOLOR : TB_OUTPUT_256);
+    tb_set_clear_attrs(gradientBg, gradientBg);
     if(gradient2) set_pallete2();
     else set_pallete();
+    if (!truecolor)
+      for (int i = 0; i < 11; i++)
+        pallete[i] = rgb_to_256(pallete[i]);
   }
 }
 
@@ -615,14 +720,15 @@ void set_pallete(){
 
   for(int i=0 ;i<5;i++){
     int r, g, b;
-    float factor = (1 - ((float)blackfactor[i]/(avgColor)));
+    // a black base (the default) divided 0 by 0 here, a white one below
+    float factor = avgColor ? (1 - ((float)blackfactor[i]/(avgColor))) : 1;
     r = baseColor[0]*factor;
     g = baseColor[1]*factor;
     b = baseColor[2]*factor;
     pallete[i]= (r << 16) | (g << 8) | b;
-    r = baseColor[0] + (255-baseColor[0])*whitefactor[i]/(255-avgColor);
-    g = baseColor[1] + (255-baseColor[1])*whitefactor[i]/(255-avgColor);
-    b = baseColor[2] + (255-baseColor[2])*whitefactor[i]/(255-avgColor);
+    r = avgColor < 255 ? baseColor[0] + (255-baseColor[0])*whitefactor[i]/(255-avgColor) : 255;
+    g = avgColor < 255 ? baseColor[1] + (255-baseColor[1])*whitefactor[i]/(255-avgColor) : 255;
+    b = avgColor < 255 ? baseColor[2] + (255-baseColor[2])*whitefactor[i]/(255-avgColor) : 255;
     pallete[i+6] = (r << 16) | (g << 8) | b;
 
   }
