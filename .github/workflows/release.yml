@@ -9,7 +9,8 @@
 # carry the -musl triple av looks for first. macOS uses the system
 # compiler. Windows is cross-built with MinGW; there lavat.c includes
 # termbox_win.h (ours, the Windows console) instead of termbox2, which is
-# POSIX only.
+# POSIX only. Every job has a time limit, and the release step publishes
+# whatever built.
 
 name: release
 
