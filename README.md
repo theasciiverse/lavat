@@ -1,3 +1,16 @@
+> **Play it with Asciiverse.** A lamp of molten wax for your terminal: blobs
+> soak up heat on the floor, swell, break loose and drift up glowing
+> yellow-hot, cool off at the top and sink back down, merging and pinching
+> apart as they pass. With [av](https://asciiverse.sh), the Asciiverse
+> client:
+>
+> ```
+> av install lavat
+> av play lavat
+> ```
+>
+> q, Esc or Ctrl+C turns it off. The original README follows.
+
 # lavat
 
 Little program that simulates a lava lamp in the terminal.
