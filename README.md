@@ -1,15 +1,8 @@
-> **Play it with Asciiverse.** A lamp of molten wax for your terminal: blobs
-> soak up heat on the floor, swell, break loose and drift up glowing
-> yellow-hot, cool off at the top and sink back down, merging and pinching
-> apart as they pass. With [av](https://asciiverse.sh), the Asciiverse
-> client:
->
-> ```
-> av install lavat
-> av play lavat
-> ```
->
-> q, Esc or Ctrl+C turns it off. The original README follows.
+<p align="center"><a href="https://asciiverse.sh"><img src="https://asciiverse.sh/img/logo.png" alt="Asciiverse: where text comes alive" width="396"></a></p>
+
+> Part of [Asciiverse](https://asciiverse.sh), a free collection of over 400 terminal games and programs, old and new, installed and launched by one small client, [av](https://asciiverse.sh/get-av.html). To run this one: `av install lavat`
+
+The original README follows.
 
 # lavat
 
