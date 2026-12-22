@@ -82,3 +82,9 @@ buoyancy, ten blobs, a touch faster than the default.
 - Gradient output checked in both modes: `38;2` colours with
   `COLORTERM=truecolor`, `38;5` colours without it.
 - macOS and Windows: built by the release workflow only.
+
+- Windows ARM64 (aarch64-pc-windows-gnu, v3.0.0-av.2): the same Windows build,
+  cross-compiled on Linux with llvm-mingw 20261202 (pinned by sha256) beside
+  the x64 MinGW build. No source change.
+- macOS archives in v3.0.0-av.2 are carried over unchanged from v3.0.0-av.1 (Mac
+  runners oversubscribed; no Mac-side change).
